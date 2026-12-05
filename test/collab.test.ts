@@ -248,6 +248,7 @@ describe('CollabTrustStore (Option B defaults & persistence)', () => {
       const store = new CollabTrustStore(file, { preTrustedIds: ['pre_bot_1'] });
       assert.deepEqual(store.getPolicy(), {
         maxAutoHops: 4,
+        userMaxAutoHops: 0,
         unknownPolicy: 'confirm',
         defaultTrustMode: 'auto',
       });
@@ -271,7 +272,20 @@ describe('CollabTrustStore (Option B defaults & persistence)', () => {
       // 重新加载验证原子落盘
       const reloaded = new CollabTrustStore(file);
       assert.equal(reloaded.getPolicy().maxAutoHops, 0);
+      assert.equal(reloaded.getPolicy().userMaxAutoHops, 0);
       assert.equal(reloaded.getPolicy().unknownPolicy, 'ignore');
+
+      // 显式配置文件覆盖应优先于旧持久化值
+      reloaded.setUserMaxAutoHops(3);
+      assert.equal(new CollabTrustStore(file).getPolicy().userMaxAutoHops, 3);
+      const overridden = new CollabTrustStore(file, {
+        defaultMaxHops: 6,
+        defaultUserMaxHops: 0,
+        overrideMaxHops: true,
+        overrideUserMaxHops: true,
+      });
+      assert.equal(overridden.getPolicy().maxAutoHops, 6);
+      assert.equal(overridden.getPolicy().userMaxAutoHops, 0);
       assert.equal(reloaded.findTrusted({ id: 'bot:friend_bot', discordId: 'friend_bot' })?.mode, 'confirm');
       assert.equal(reloaded.isBlocked({ id: 'user:spammer', discordId: 'spammer' }), true);
 
@@ -1214,6 +1228,167 @@ describe('Discord Collab UI Builders & Quote Banner', () => {
       const ownerReply = await emitReply('当前在 testing 分支。');
       assert.equal(ownerReply.msg.mentionContent, undefined);
       assert.equal(ownerReply.msg.allowedMentionIds, undefined);
+    } finally {
+      clearProviders();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('exempts external humans and owner from agent hop limits by default, and enforces configurable user hop limit when enabled', async () => {
+    registerProvider(agyProvider);
+    const dir = mkdtempSync(join(tmpdir(), 'cd-collab-user-hops-'));
+    try {
+      const injected: { paneId: string; text: string }[] = [];
+      const transport = new CollabMockTransport();
+      const registry = new MemberRegistry(join(dir, 'state.json'));
+
+      // 场景 A：默认配置（Agent 熔断 2 轮，外部真人关闭 = 0）
+      const hubDefault = new CarbonDonHub({
+        config: {
+          allowedUsers: ['boss_1'],
+          sessionAllowlist: [],
+          reaperIntervalMs: 0,
+          watcherIntervalMs: 0,
+          collabTrustFile: join(dir, 'trust-default.json'),
+          collabMaxHops: 2,
+          collabUserMaxHops: 0,
+        },
+        registry,
+        transport,
+        verifyPresence: async () => 'ok',
+        sendKeysFn: async (paneId, text) => {
+          injected.push({ paneId, text });
+        },
+      });
+
+      const agent = makeMember({
+        id: 'm_a1',
+        alias: '对接克酱',
+        scope: 'collab',
+        roleId: 'r_a1',
+        paneId: '%71',
+        collabChannelId: 'ch_collab',
+        collabGuildId: 'guild_collab',
+      });
+      registry.upsert(agent);
+
+      const samHuman: CollabPeerIdentity = {
+        id: 'user:u_sam',
+        kind: 'user',
+        discordId: 'u_sam',
+        displayName: 'Sam',
+        username: 'samgor',
+      };
+      const samBot: CollabPeerIdentity = {
+        id: 'bot:bot_sam',
+        kind: 'bot',
+        discordId: 'bot_sam',
+        displayName: 'SamBot',
+      };
+      hubDefault.collabTrust.trust(samHuman, 'auto');
+      hubDefault.collabTrust.trust(samBot, 'auto');
+
+      const finishTurn = async (h: CarbonDonHub) => {
+        await h.handleHookIngress('agy', { hookEventName: 'PreInvocation', paneId: '%71' });
+        await h.handleHookIngress('agy', { hookEventName: 'Stop', paneId: '%71', fullyIdle: true });
+      };
+
+      // 外部 Bot 连续 2 次放行，第 3 次触发 hop_limit
+      for (let i = 1; i <= 3; i++) {
+        await hubDefault.handleInboundMessage({
+          userId: 'bot_sam',
+          channelId: 'ch_collab',
+          isCollab: true,
+          guildId: 'guild_collab',
+          senderPeer: samBot,
+          messageId: `bot_msg_${i}`,
+          mentionedRoleIds: ['r_a1'],
+          text: `<@&r_a1> bot 第 ${i} 轮`,
+          attachments: [],
+        });
+        if (i <= 2) await finishTurn(hubDefault);
+      }
+      assert.equal(injected.length, 2);
+      assert.equal(transport.confirmCards.length, 1);
+      assert.equal(transport.confirmCards[0]!.payload.reason, 'hop_limit');
+
+      // 外部真人连续发 5 轮：默认不限制，全部放行且重置 Agent 计数
+      for (let i = 1; i <= 5; i++) {
+        await hubDefault.handleInboundMessage({
+          userId: 'u_sam',
+          channelId: 'ch_collab',
+          isCollab: true,
+          guildId: 'guild_collab',
+          senderPeer: samHuman,
+          messageId: `sam_msg_${i}`,
+          mentionedRoleIds: ['r_a1'],
+          text: `<@&r_a1> 真人第 ${i} 轮`,
+          attachments: [],
+        });
+        await finishTurn(hubDefault);
+      }
+      assert.equal(injected.length, 7);
+      assert.equal(transport.confirmCards.length, 1);
+      assert.equal(hubDefault.getCollabTrustSnapshot().autoHopCount, 0);
+
+      // 场景 B：显式开启外部真人熔断 2 轮，本人（boss_1）依然永不受限
+      const transport2 = new CollabMockTransport();
+      const injected2: { paneId: string; text: string }[] = [];
+      const hubUserLimited = new CarbonDonHub({
+        config: {
+          allowedUsers: ['boss_1'],
+          sessionAllowlist: [],
+          reaperIntervalMs: 0,
+          watcherIntervalMs: 0,
+          collabTrustFile: join(dir, 'trust-user-limit.json'),
+          collabMaxHops: 2,
+          collabUserMaxHops: 2,
+          collabUserMaxHopsConfigured: true,
+        },
+        registry,
+        transport: transport2,
+        verifyPresence: async () => 'ok',
+        sendKeysFn: async (paneId, text) => {
+          injected2.push({ paneId, text });
+        },
+      });
+      hubUserLimited.collabTrust.trust(samHuman, 'auto');
+
+      for (let i = 1; i <= 3; i++) {
+        await hubUserLimited.handleInboundMessage({
+          userId: 'u_sam',
+          channelId: 'ch_collab',
+          isCollab: true,
+          guildId: 'guild_collab',
+          senderPeer: samHuman,
+          messageId: `sam_lim_${i}`,
+          mentionedRoleIds: ['r_a1'],
+          text: `<@&r_a1> 限流真人第 ${i} 轮`,
+          attachments: [],
+        });
+        if (i <= 2) await finishTurn(hubUserLimited);
+      }
+      assert.equal(injected2.length, 2);
+      assert.equal(transport2.confirmCards.length, 1);
+      assert.equal(transport2.confirmCards[0]!.payload.reason, 'hop_limit');
+      assert.equal(transport2.confirmCards[0]!.payload.maxAutoHops, 2);
+
+      // 老大自己连续发 4 条：永不受限且清零计数
+      for (let i = 1; i <= 4; i++) {
+        await hubUserLimited.handleInboundMessage({
+          userId: 'boss_1',
+          channelId: 'ch_collab',
+          isCollab: true,
+          guildId: 'guild_collab',
+          messageId: `boss_msg_${i}`,
+          mentionedRoleIds: ['r_a1'],
+          text: `<@&r_a1> 老大第 ${i} 轮`,
+          attachments: [],
+        });
+        await finishTurn(hubUserLimited);
+      }
+      assert.equal(injected2.length, 6);
+      assert.equal(hubUserLimited.getCollabTrustSnapshot().userAutoHopCount, 0);
     } finally {
       clearProviders();
       rmSync(dir, { recursive: true, force: true });

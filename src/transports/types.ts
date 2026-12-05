@@ -225,8 +225,10 @@ export type BlockedPeer = {
 };
 
 export type CollabPolicy = {
-  /** 连续自动互 @ 熔断上限：默认 4；0 表示不限轮数 */
+  /** Agent 间连续自动互 @ 熔断上限：默认 4；0 表示关闭/不限轮数 */
   maxAutoHops: number;
+  /** 外部已信任真人连续自动 @ 熔断上限：默认 0（关闭/不限轮数） */
+  userMaxAutoHops?: number;
   /** 未信任来源触发时的策略：'confirm' 弹确认卡（默认）| 'ignore' 静默忽略 */
   unknownPolicy: 'confirm' | 'ignore';
   /** 新点信任时的默认放行模式（默认 'auto'） */
@@ -247,6 +249,7 @@ export type CollabTrustSnapshot = {
   collabAliasPrefix?: string;
   policy: CollabPolicy;
   autoHopCount: number;
+  userAutoHopCount?: number;
   pendingConfirmCount: number;
   trusted: TrustedPeer[];
   blocked: BlockedPeer[];

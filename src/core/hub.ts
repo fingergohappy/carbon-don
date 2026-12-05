@@ -218,6 +218,9 @@ export type HubConfig = {
   collabTrustFile?: string;
   dmReceptionFile?: string;
   collabMaxHops?: number;
+  collabMaxHopsConfigured?: boolean;
+  collabUserMaxHops?: number;
+  collabUserMaxHopsConfigured?: boolean;
   collabTrustedPeers?: string[];
   collabDefaultRoom?: { guildId: string; channelId: string; aliasPrefix?: string };
   tmuxQuickCommands?: TmuxQuickCommand[];
@@ -295,8 +298,10 @@ export class CarbonDonHub {
       createdAt: number;
     }
   >();
-  /** 协作群连续自动互 @ 计数（老大发话或点续轮后归零） */
+  /** 协作群外部 Agent/Bot 连续自动互 @ 计数（老大或外部真人发话、点续轮后归零） */
   #collabAutoHops = 0;
+  /** 协作群外部已信任真人连续自动 @ 计数（仅在启用 userMaxAutoHops > 0 时累加；老大发话或点续轮后归零） */
+  #collabUserAutoHops = 0;
   /** 同房间本地小弟互 @ 计数（按 scope 分开统计，老大发话归零） */
   #localAutoHops = new Map<string, number>();
   /** 待老大点击确认的协作群外部请求卡片 */
@@ -330,6 +335,9 @@ export class CarbonDonHub {
     this.registry = opts.registry;
     this.collabTrust = new CollabTrustStore(opts.config.collabTrustFile, {
       defaultMaxHops: opts.config.collabMaxHops,
+      defaultUserMaxHops: opts.config.collabUserMaxHops,
+      overrideMaxHops: opts.config.collabMaxHopsConfigured,
+      overrideUserMaxHops: opts.config.collabUserMaxHopsConfigured,
       preTrustedIds: opts.config.collabTrustedPeers,
       defaultRoom: opts.config.collabDefaultRoom,
     });
@@ -3745,6 +3753,7 @@ export class CarbonDonHub {
 
     if (ev.isCollab) {
       this.#collabAutoHops = 0;
+      this.#collabUserAutoHops = 0;
       this.#localAutoHops.set('collab', 0);
     } else if (!ev.threadId) {
       this.#localAutoHops.set('group', 0);
@@ -4216,6 +4225,15 @@ export class CarbonDonHub {
       await this.#resolvePendingPermissionsFromTerminal(member);
     }
 
+    if (userEchoPackets.length) {
+      if (member.scope === 'collab') {
+        this.#collabAutoHops = 0;
+        this.#collabUserAutoHops = 0;
+        this.#localAutoHops.set('collab', 0);
+      } else if (member.scope === 'group') {
+        this.#localAutoHops.set('group', 0);
+      }
+    }
     for (const pkt of userEchoPackets) {
       const ids = await this.#transport.postAs(member, { style: pkt.style, text: pkt.text });
       postedIds.push(...ids);
@@ -4925,6 +4943,7 @@ export class CarbonDonHub {
       collabAliasPrefix: this.collabTrust.getRoom()?.aliasPrefix,
       policy: this.collabTrust.getPolicy(),
       autoHopCount: this.#collabAutoHops,
+      userAutoHopCount: this.#collabUserAutoHops,
       pendingConfirmCount: this.#pendingCollabConfirms.size,
       trusted: this.collabTrust.listTrusted(),
       blocked: this.collabTrust.listBlocked(),
@@ -4979,6 +4998,7 @@ export class CarbonDonHub {
       aliasPrefix: cleanPrefix,
     });
     this.#collabAutoHops = 0;
+    this.#collabUserAutoHops = 0;
 
     const prefixHint = cleanPrefix ? `（前缀 \`${cleanPrefix}\`）` : '';
     const recallHint =
@@ -5014,6 +5034,7 @@ export class CarbonDonHub {
     }
     this.#pendingCollabConfirms.clear();
     this.#collabAutoHops = 0;
+    this.#collabUserAutoHops = 0;
 
     await this.#transport.unbindCollabChannel?.();
     this.collabTrust.clearRoom();
@@ -5125,6 +5146,7 @@ export class CarbonDonHub {
       }
       case 'reset_hops': {
         this.#collabAutoHops = 0;
+        this.#collabUserAutoHops = 0;
         this.#localAutoHops.clear();
         return {
           ok: true,
@@ -5178,17 +5200,33 @@ export class CarbonDonHub {
       return { ok: true, notice: `🚫 已拒绝并忽略来源 **${peerLabel}**（可在 /collab trust 解除）。` };
     }
 
+    const isHumanPeer = pending.peer.kind === 'user';
     if (args.action === 'trust_auto') {
       this.collabTrust.trust(pending.peer, 'auto');
-      this.#collabAutoHops = 1;
+      if (isHumanPeer) {
+        if ((this.collabTrust.getPolicy().userMaxAutoHops ?? 0) > 0) {
+          this.#collabUserAutoHops = 1;
+        }
+      } else {
+        this.#collabAutoHops = 1;
+      }
     } else if (args.action === 'trust_confirm') {
       this.collabTrust.trust(pending.peer, 'confirm');
     } else if (args.action === 'continue_hops') {
-      this.#collabAutoHops = 1;
+      if (isHumanPeer) {
+        this.#collabUserAutoHops = 1;
+      } else {
+        this.#collabAutoHops = 1;
+      }
       await this.#transport.unreact?.(pending.sourceChannelId, pending.sourceMessageId, '🛑');
     } else if (args.action === 'set_unlimited') {
-      this.collabTrust.setMaxAutoHops(0);
-      this.#collabAutoHops = 0;
+      if (isHumanPeer) {
+        this.collabTrust.setUserMaxAutoHops(0);
+        this.#collabUserAutoHops = 0;
+      } else {
+        this.collabTrust.setMaxAutoHops(0);
+        this.#collabAutoHops = 0;
+      }
       await this.#transport.unreact?.(pending.sourceChannelId, pending.sourceMessageId, '🛑');
     }
 
@@ -5242,6 +5280,41 @@ export class CarbonDonHub {
     const policy = this.collabTrust.getPolicy();
 
     if (trusted && trusted.mode === 'auto') {
+      if (peer.kind === 'user') {
+        // 外部真人发言意味着人工介入，重置 Agent 间连续互调计数；真人自身仅在显式开启 userMaxAutoHops > 0 时才受限
+        this.#collabAutoHops = 0;
+        this.#localAutoHops.set('collab', 0);
+        const userLimit = policy.userMaxAutoHops ?? 0;
+        if (userLimit === 0 || this.#collabUserAutoHops < userLimit) {
+          if (userLimit > 0) this.#collabUserAutoHops++;
+          await this.#deliverExternalCollabMessage({
+            peer,
+            targets: collabTargets,
+            text: decision.text,
+            attachments: ev.attachments,
+            channelId: ev.channelId,
+            messageId: ev.messageId,
+            guildId: ev.guildId,
+            readOnly: false,
+          });
+          return;
+        }
+        await this.#transport.react(ev.channelId, ev.messageId, '🛑');
+        await this.#openCollabConfirmCard({
+          reason: 'hop_limit',
+          peer,
+          targets: collabTargets,
+          text: decision.text,
+          attachments: ev.attachments,
+          sourceChannelId: ev.channelId,
+          sourceMessageId: ev.messageId,
+          sourceGuildId: ev.guildId,
+          effectiveMaxHops: userLimit,
+          effectiveHopCount: this.#collabUserAutoHops,
+        });
+        return;
+      }
+
       if (policy.maxAutoHops === 0 || this.#collabAutoHops < policy.maxAutoHops) {
         this.#collabAutoHops++;
         await this.#deliverExternalCollabMessage({
@@ -5266,6 +5339,8 @@ export class CarbonDonHub {
         sourceChannelId: ev.channelId,
         sourceMessageId: ev.messageId,
         sourceGuildId: ev.guildId,
+        effectiveMaxHops: policy.maxAutoHops,
+        effectiveHopCount: this.#collabAutoHops,
       });
       return;
     }
@@ -5318,6 +5393,8 @@ export class CarbonDonHub {
     sourceChannelId: string;
     sourceMessageId: string;
     sourceGuildId?: string;
+    effectiveMaxHops?: number;
+    effectiveHopCount?: number;
   }): Promise<void> {
     const confirmId = `cc_${randomBytes(4).toString('hex')}`;
     const policy = this.collabTrust.getPolicy();
@@ -5328,8 +5405,8 @@ export class CarbonDonHub {
       peer: args.peer,
       targetAliases,
       text: args.text,
-      maxAutoHops: policy.maxAutoHops,
-      autoHopCount: this.#collabAutoHops,
+      maxAutoHops: args.effectiveMaxHops ?? policy.maxAutoHops,
+      autoHopCount: args.effectiveHopCount ?? this.#collabAutoHops,
       sourceChannelId: args.sourceChannelId,
       sourceMessageId: args.sourceMessageId,
       sourceGuildId: args.sourceGuildId,

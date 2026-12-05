@@ -37,8 +37,22 @@ export type Config = {
   collabGuildId?: string;
   /** 可选：共享协作频道 ID（#agent-collab，配置后启用跨人/跨 Bot 协作群） */
   collabChannelId?: string;
-  /** 协作群连续自动互 @ 熔断上限（默认 4；0 表示不限轮数） */
+  /** 是否启用 Agent 间连续自动互 @ 熔断（默认 true） */
+  collabAgentHopLimitEnabled: boolean;
+  /** Agent 间连续自动互 @ 熔断上限（默认 4） */
+  collabAgentMaxHops: number;
+  /** 生效中的 Agent 互调熔断上限（未启用时为 0 表示不限轮数；兼容旧 COLLAB_MAX_HOPS） */
   collabMaxHops: number;
+  /** 配置文件/环境变量是否显式设置了 Agent 熔断项（为 true 时启动覆盖旧持久化值） */
+  collabMaxHopsConfigured: boolean;
+  /** 是否启用外部已信任真人连续 @ 熔断（默认 false，不限制真人） */
+  collabUserHopLimitEnabled: boolean;
+  /** 外部已信任真人连续 @ 熔断上限（默认 4，仅在启用时生效） */
+  collabUserMaxHops: number;
+  /** 生效中的外部真人熔断上限（未启用时为 0 表示不限轮数） */
+  collabUserEffectiveMaxHops: number;
+  /** 配置文件/环境变量是否显式设置了外部真人熔断项（为 true 时启动覆盖旧持久化值） */
+  collabUserMaxHopsConfigured: boolean;
   /** 可选：派驻到协作群时的 Role / 展示名前缀（防止双方重名混淆） */
   collabAliasPrefix?: string;
   /** 可选：预置信任的外部 Discord User/Bot ID（逗号分隔；日常无需手填，可在 Discord 点按钮动态信任） */
@@ -115,6 +129,18 @@ function parseNonNegativeInt(raw: string | undefined, fallback: number): number 
   if (raw === undefined || raw.trim() === '') return fallback;
   const n = Number(raw.trim());
   return Number.isInteger(n) && n >= 0 ? n : fallback;
+}
+
+function hasVal(raw: string | undefined): boolean {
+  return Boolean(raw && raw.trim() !== '');
+}
+
+function parseBool(raw: string | undefined, fallback: boolean): boolean {
+  if (!hasVal(raw)) return fallback;
+  const norm = raw!.trim().toLowerCase();
+  if (norm === '1' || norm === 'true' || norm === 'yes' || norm === 'on') return true;
+  if (norm === '0' || norm === 'false' || norm === 'no' || norm === 'off') return false;
+  return fallback;
 }
 
 const MAX_TMUX_QUICK_COMMANDS = 25;
@@ -404,6 +430,28 @@ export function loadAgentQuickCommands(
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const { homeDir, values: v } = loadMergedEnv(env);
+  const hasLegacyMaxHops = hasVal(v.COLLAB_MAX_HOPS);
+  const legacyMaxHops = parseNonNegativeInt(v.COLLAB_MAX_HOPS, 4);
+  const collabMaxHopsConfigured =
+    hasVal(v.COLLAB_AGENT_HOP_LIMIT_ENABLED) ||
+    hasVal(v.COLLAB_AGENT_MAX_HOPS) ||
+    hasLegacyMaxHops;
+  const collabAgentHopLimitEnabled = parseBool(
+    v.COLLAB_AGENT_HOP_LIMIT_ENABLED,
+    hasLegacyMaxHops ? legacyMaxHops > 0 : true,
+  );
+  const collabAgentMaxHops = parseNonNegativeInt(
+    v.COLLAB_AGENT_MAX_HOPS,
+    hasLegacyMaxHops && legacyMaxHops > 0 ? legacyMaxHops : 4,
+  );
+  const collabMaxHops = collabAgentHopLimitEnabled ? collabAgentMaxHops : 0;
+
+  const collabUserMaxHopsConfigured =
+    hasVal(v.COLLAB_USER_HOP_LIMIT_ENABLED) || hasVal(v.COLLAB_USER_MAX_HOPS);
+  const collabUserHopLimitEnabled = parseBool(v.COLLAB_USER_HOP_LIMIT_ENABLED, false);
+  const collabUserMaxHops = parseNonNegativeInt(v.COLLAB_USER_MAX_HOPS, 4);
+  const collabUserEffectiveMaxHops = collabUserHopLimitEnabled ? collabUserMaxHops : 0;
+
   return {
     homeDir,
     discordBotToken: (v.DISCORD_BOT_TOKEN ?? '').trim(),
@@ -425,7 +473,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     watcherIntervalMs: parseMs(v.WATCHER_INTERVAL_MS, 20_000),
     collabGuildId: v.COLLAB_GUILD_ID?.trim() || undefined,
     collabChannelId: v.COLLAB_CHANNEL_ID?.trim() || undefined,
-    collabMaxHops: parseNonNegativeInt(v.COLLAB_MAX_HOPS, 4),
+    collabAgentHopLimitEnabled,
+    collabAgentMaxHops,
+    collabMaxHops,
+    collabMaxHopsConfigured,
+    collabUserHopLimitEnabled,
+    collabUserMaxHops,
+    collabUserEffectiveMaxHops,
+    collabUserMaxHopsConfigured,
     collabAliasPrefix: v.COLLAB_ALIAS_PREFIX?.trim() || undefined,
     collabTrustedPeers: splitCsv(v.COLLAB_TRUSTED_PEERS),
     tmuxQuickCommands: loadTmuxQuickCommands(homeDir, env),

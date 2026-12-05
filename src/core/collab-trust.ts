@@ -31,10 +31,18 @@ type PersistedCollabTrust = {
 };
 
 export const DEFAULT_COLLAB_MAX_HOPS = 4;
+export const DEFAULT_COLLAB_USER_MAX_HOPS = 0;
 
-function defaultPolicy(maxAutoHops = DEFAULT_COLLAB_MAX_HOPS): CollabPolicy {
+function defaultPolicy(
+  maxAutoHops = DEFAULT_COLLAB_MAX_HOPS,
+  userMaxAutoHops = DEFAULT_COLLAB_USER_MAX_HOPS,
+): CollabPolicy {
   return {
     maxAutoHops: Number.isInteger(maxAutoHops) && maxAutoHops >= 0 ? maxAutoHops : DEFAULT_COLLAB_MAX_HOPS,
+    userMaxAutoHops:
+      Number.isInteger(userMaxAutoHops) && userMaxAutoHops >= 0
+        ? userMaxAutoHops
+        : DEFAULT_COLLAB_USER_MAX_HOPS,
     unknownPolicy: 'confirm',
     defaultTrustMode: 'auto',
   };
@@ -53,12 +61,15 @@ export class CollabTrustStore {
     filePath?: string,
     opts?: {
       defaultMaxHops?: number;
+      defaultUserMaxHops?: number;
+      overrideMaxHops?: boolean;
+      overrideUserMaxHops?: boolean;
       preTrustedIds?: string[];
       defaultRoom?: { guildId: string; channelId: string; aliasPrefix?: string };
     },
   ) {
     this.#file = filePath;
-    this.#policy = defaultPolicy(opts?.defaultMaxHops);
+    this.#policy = defaultPolicy(opts?.defaultMaxHops, opts?.defaultUserMaxHops);
     if (opts?.defaultRoom?.channelId && opts?.defaultRoom?.guildId) {
       this.#defaultRoom = {
         guildId: opts.defaultRoom.guildId,
@@ -91,11 +102,22 @@ export class CollabTrustStore {
       }
       if (loaded.policy) {
         const maxHops = loaded.policy.maxAutoHops;
+        const userMaxHops = loaded.policy.userMaxAutoHops;
         this.#policy = {
           maxAutoHops:
-            typeof maxHops === 'number' && Number.isInteger(maxHops) && maxHops >= 0
+            !opts?.overrideMaxHops &&
+            typeof maxHops === 'number' &&
+            Number.isInteger(maxHops) &&
+            maxHops >= 0
               ? maxHops
               : this.#policy.maxAutoHops,
+          userMaxAutoHops:
+            !opts?.overrideUserMaxHops &&
+            typeof userMaxHops === 'number' &&
+            Number.isInteger(userMaxHops) &&
+            userMaxHops >= 0
+              ? userMaxHops
+              : this.#policy.userMaxAutoHops,
           unknownPolicy: loaded.policy.unknownPolicy === 'ignore' ? 'ignore' : 'confirm',
           defaultTrustMode: loaded.policy.defaultTrustMode === 'confirm' ? 'confirm' : 'auto',
         };
@@ -156,6 +178,13 @@ export class CollabTrustStore {
   setMaxAutoHops(hops: number): CollabPolicy {
     const clean = Number.isInteger(hops) && hops >= 0 ? hops : DEFAULT_COLLAB_MAX_HOPS;
     this.#policy = { ...this.#policy, maxAutoHops: clean };
+    this.#persist();
+    return this.getPolicy();
+  }
+
+  setUserMaxAutoHops(hops: number): CollabPolicy {
+    const clean = Number.isInteger(hops) && hops >= 0 ? hops : DEFAULT_COLLAB_USER_MAX_HOPS;
+    this.#policy = { ...this.#policy, userMaxAutoHops: clean };
     this.#persist();
     return this.getPolicy();
   }

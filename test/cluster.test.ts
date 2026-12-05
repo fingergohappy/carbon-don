@@ -193,6 +193,28 @@ describe('Cluster Protocol & macOS Parsers', () => {
       assert.equal(cfg.hubSecret, 'local-secret');
       assert.equal(cfg.nodeName, 'env-node');
       assert.equal(cfg.discordGuildId, '111');
+      // 议事厅熔断默认：Agent 启用 4 轮、外部真人关闭（0）
+      assert.equal(cfg.collabAgentHopLimitEnabled, true);
+      assert.equal(cfg.collabAgentMaxHops, 4);
+      assert.equal(cfg.collabMaxHops, 4);
+      assert.equal(cfg.collabUserHopLimitEnabled, false);
+      assert.equal(cfg.collabUserMaxHops, 4);
+      assert.equal(cfg.collabUserEffectiveMaxHops, 0);
+
+      // 显式关闭 Agent 熔断、开启外部真人熔断 6 轮
+      const customCfg = loadConfig({
+        ...env,
+        COLLAB_AGENT_HOP_LIMIT_ENABLED: 'false',
+        COLLAB_AGENT_MAX_HOPS: '5',
+        COLLAB_USER_HOP_LIMIT_ENABLED: 'true',
+        COLLAB_USER_MAX_HOPS: '6',
+      });
+      assert.equal(customCfg.collabAgentHopLimitEnabled, false);
+      assert.equal(customCfg.collabMaxHops, 0);
+      assert.equal(customCfg.collabMaxHopsConfigured, true);
+      assert.equal(customCfg.collabUserHopLimitEnabled, true);
+      assert.equal(customCfg.collabUserEffectiveMaxHops, 6);
+      assert.equal(customCfg.collabUserMaxHopsConfigured, true);
       assert.equal(cfg.discordChannelId, '222');
     } finally {
       rmSync(dir, { recursive: true, force: true });

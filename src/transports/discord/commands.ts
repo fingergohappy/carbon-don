@@ -1505,9 +1505,14 @@ export function buildCollabConfirmCard(payload: CollabConfirmCardPayload): {
   let color: number;
   let hint: string;
   if (payload.reason === 'hop_limit') {
-    title = `🛑 自动互通已达 ${payload.autoHopCount}/${payload.maxAutoHops} 轮上限 → ${payload.targetAliases.join('、')}`;
+    const isHuman = payload.peer.kind === 'user';
+    title = isHuman
+      ? `🛑 外部真人连续 @ 已达 ${payload.autoHopCount}/${payload.maxAutoHops} 轮上限 → ${payload.targetAliases.join('、')}`
+      : `🛑 Agent 自动互通已达 ${payload.autoHopCount}/${payload.maxAutoHops} 轮上限 → ${payload.targetAliases.join('、')}`;
     color = 0xf0b132;
-    hint = '为防止两台机器人无限互 @ 烧额度已暂停；点「放行并再续」可重置计数继续，或切换为不限轮数。';
+    hint = isHuman
+      ? '已达到外部真人连续 @ 上限（可在 .env 中调整 COLLAB_USER_HOP_LIMIT_ENABLED / COLLAB_USER_MAX_HOPS）；点「放行并再续」可重置计数继续。'
+      : '为防止两台 Agent 无限互 @ 烧额度已暂停；点「放行并再续」可重置计数继续，或切换为不限轮数。';
   } else if (payload.reason === 'peer_confirm') {
     title = `🛂 待确认（已信任 · 手动确认模式）→ ${payload.targetAliases.join('、')}`;
     color = 0x58a6ff;
@@ -1644,8 +1649,11 @@ export function buildCollabTrustPanel(
   const container = new ContainerBuilder().setAccentColor(0x5865f2);
   const hopDesc =
     snapshot.policy.maxAutoHops === 0
-      ? '♾️ 不限轮数'
+      ? '关闭（不限）'
       : `${snapshot.autoHopCount}/${snapshot.policy.maxAutoHops} 轮`;
+  const userMax = snapshot.policy.userMaxAutoHops ?? 0;
+  const userHopDesc =
+    userMax === 0 ? '关闭（不限）' : `${snapshot.userAutoHopCount ?? 0}/${userMax} 轮`;
   const unkDesc =
     snapshot.policy.unknownPolicy === 'confirm' ? '🛂 弹确认卡' : '🔇 静默忽略';
   const chDesc = snapshot.collabChannelId
@@ -1658,7 +1666,7 @@ export function buildCollabTrustPanel(
   const headerLines = [
     `### 🤝 协作群与信任管理`,
     `-# 频道：${chDesc} · 派驻小弟：${memberList}`,
-    `-# 自动互通熔断：**${hopDesc}** · 未信任来源：**${unkDesc}** · 待确认：${snapshot.pendingConfirmCount}`,
+    `-# Agent 熔断：**${hopDesc}** · 外部真人熔断：**${userHopDesc}** · 未信任：**${unkDesc}** · 待确认：${snapshot.pendingConfirmCount}`,
   ];
   if (opts?.statusNote) {
     headerLines.push(`> ${opts.statusNote}`);
@@ -4624,8 +4632,11 @@ export async function handleSlashCommand(
         }
         const hopDesc =
           snap.policy.maxAutoHops === 0
-            ? '♾️ 不限轮数'
+            ? '关闭（不限）'
             : `${snap.autoHopCount}/${snap.policy.maxAutoHops} 轮`;
+        const userMax = snap.policy.userMaxAutoHops ?? 0;
+        const userHopDesc =
+          userMax === 0 ? '关闭（不限）' : `${snap.userAutoHopCount ?? 0}/${userMax} 轮`;
         const membersDesc = snap.collabMembers.length
           ? snap.collabMembers
               .map((m) => `${m.emoji} **${m.alias}** ${m.roleId ? `(<@&${m.roleId}>)` : ''}`)
@@ -4660,7 +4671,7 @@ export async function handleSlashCommand(
             `• 频道：<#${snap.collabChannelId}>`,
             `• 我方派驻小弟：${membersDesc}`,
             `• 已信任来源：${trustedDesc}`,
-            `• 自动互通熔断：${hopDesc} · 未信任来源：${snap.policy.unknownPolicy === 'confirm' ? '弹确认卡' : '静默忽略'} · 待确认：${snap.pendingConfirmCount}`,
+            `• Agent 熔断：${hopDesc} · 外部真人熔断：${userHopDesc} · 未信任来源：${snap.policy.unknownPolicy === 'confirm' ? '弹确认卡' : '静默忽略'} · 待确认：${snap.pendingConfirmCount}`,
           ].join('\n'),
           ...(statusRows.length ? { components: statusRows } : {}),
         });

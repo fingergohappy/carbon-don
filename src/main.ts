@@ -49,6 +49,9 @@ export async function runDaemon(): Promise<void> {
       collabTrustFile: join(cfg.homeDir, 'collab-trust.json'),
       dmReceptionFile: join(cfg.homeDir, 'dm-reception.json'),
       collabMaxHops: cfg.collabMaxHops,
+      collabMaxHopsConfigured: cfg.collabMaxHopsConfigured,
+      collabUserMaxHops: cfg.collabUserEffectiveMaxHops,
+      collabUserMaxHopsConfigured: cfg.collabUserMaxHopsConfigured,
       collabTrustedPeers: cfg.collabTrustedPeers,
       collabDefaultRoom: cfg.collabChannelId
         ? {
