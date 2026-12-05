@@ -2333,13 +2333,30 @@ export function buildMemberControlPanel(
           .setStyle(ButtonStyle.Secondary),
       );
     }
-  } else {
-    const ret = collabReturnMeta(member.returnScope);
+  } else if (member.returnScope === 'solo') {
     scopeRow.addComponents(
       new ButtonBuilder()
-        .setCustomId(`${SWITCH_SCOPE_BTN_PREFIX}${ret.code}:${member.id}`)
-        .setLabel(ret.label)
-        .setEmoji(ret.emoji)
+        .setCustomId(`${SWITCH_SCOPE_BTN_PREFIX}s:${member.id}`)
+        .setLabel('退回单聊')
+        .setEmoji('💬')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId(`${SWITCH_SCOPE_BTN_PREFIX}g:${member.id}`)
+        .setLabel('退回事务所')
+        .setEmoji('🏠')
+        .setStyle(ButtonStyle.Secondary),
+    );
+  } else {
+    scopeRow.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`${SWITCH_SCOPE_BTN_PREFIX}g:${member.id}`)
+        .setLabel('退回事务所')
+        .setEmoji('🏠')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId(`${SWITCH_SCOPE_BTN_PREFIX}s:${member.id}`)
+        .setLabel('转单聊')
+        .setEmoji('💬')
         .setStyle(ButtonStyle.Secondary),
     );
   }

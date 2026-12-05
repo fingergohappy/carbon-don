@@ -1099,7 +1099,7 @@ describe('Discord Format', () => {
     assert.ok(soloLive?.length === 1);
     assert.ok(JSON.stringify(soloLive[0]!.toJSON()).includes('cd:ctrl:open:m_s'));
 
-    // 启用议事厅（collabEnabled）后：事务所/单聊消息统一收拢为「遥控 + 控制」；控制菜单内收纳转单聊/进议事厅/退回事务所/推送模式；议事厅消息带「退回事务所」+「退出群聊」
+    // 启用议事厅（collabEnabled）后：事务所/单聊/议事厅消息统一收拢为「Esc 中断 + 遥控 + 控制」；控制菜单内收纳房间切换/回复模式/退场
     const collabMember = {
       ...grpMember,
       id: 'm_col',
@@ -1130,8 +1130,9 @@ describe('Discord Format', () => {
     );
     assert.equal(collabReplyRows?.length, 1);
     const collabReplyStr = JSON.stringify(collabReplyRows![0]!.toJSON());
-    assert.ok(collabReplyStr.includes('cd:scope:g:m_col'));
-    assert.ok(collabReplyStr.includes('cd:dismiss:m_col'));
+    assert.ok(collabReplyStr.includes('cd:live:esc:m_col'));
+    assert.ok(collabReplyStr.includes('cd:live:keys:m_col'));
+    assert.ok(collabReplyStr.includes('cd:ctrl:open:m_col'));
 
     const soloLiveCollab = resolveOutboundComponents(
       soloMember,
@@ -1153,9 +1154,9 @@ describe('Discord Format', () => {
     assert.equal(collabLive?.length, 2);
     const collabLiveRow1 = collabLive![0]!.toJSON() as { components?: unknown[] };
     assert.ok((collabLiveRow1.components?.length ?? 0) <= 5);
-    assert.ok(JSON.stringify(collabLiveRow1).includes('cd:scope:g:m_col'));
+    assert.ok(JSON.stringify(collabLiveRow1).includes('cd:ctrl:open:m_col'));
 
-    // 来自单聊的议事厅小弟：消息卡片 & 实况卡 & /agents & /peek 均显示「退回单聊」（cd:scope:s:...）
+    // 来自单聊的议事厅小弟：消息卡片 & 实况卡统一带「Esc 中断 / 遥控 / 控制」，控制面板内支持退回单聊或退回事务所
     const collabFromSoloMember = {
       ...collabMember,
       id: 'm_col_s',
@@ -1168,9 +1169,9 @@ describe('Discord Format', () => {
       { collabEnabled: true },
     );
     const collabFromSoloReplyStr = JSON.stringify(collabFromSoloReply![0]!.toJSON());
-    assert.ok(collabFromSoloReplyStr.includes('cd:scope:s:m_col_s'));
-    assert.ok(collabFromSoloReplyStr.includes('退回单聊'));
-    assert.ok(collabFromSoloReplyStr.includes('cd:dismiss:m_col_s'));
+    assert.ok(collabFromSoloReplyStr.includes('cd:live:esc:m_col_s'));
+    assert.ok(collabFromSoloReplyStr.includes('cd:live:keys:m_col_s'));
+    assert.ok(collabFromSoloReplyStr.includes('cd:ctrl:open:m_col_s'));
 
     const collabFromSoloLive = resolveOutboundComponents(
       collabFromSoloMember,
@@ -1178,7 +1179,7 @@ describe('Discord Format', () => {
       undefined,
       { collabEnabled: true },
     );
-    assert.ok(JSON.stringify(collabFromSoloLive![0]!.toJSON()).includes('cd:scope:s:m_col_s'));
+    assert.ok(JSON.stringify(collabFromSoloLive![0]!.toJSON()).includes('cd:ctrl:open:m_col_s'));
 
     // /agents 与 /peek 面板在 collabEnabled 下的议事厅进出按钮校验
     const mixedPanes = [
@@ -1437,6 +1438,27 @@ describe('Discord Format', () => {
     const ctrlGroupStr = JSON.stringify(ctrlGroup.components.map((c) => c.toJSON()));
     assert.ok(ctrlGroupStr.includes('cd:scope:s:m_ctrl'));
     assert.ok(ctrlGroupStr.includes('cd:scope:c:m_ctrl'));
+
+    const ctrlCollab = buildMemberControlPanel({ ...member, scope: 'collab' }, { collabEnabled: true });
+    const ctrlCollabJson = ctrlCollab.components.map((c) => c.toJSON());
+    assert.ok(countV2Nodes(ctrlCollabJson) <= 40);
+    const ctrlCollabStr = JSON.stringify(ctrlCollabJson);
+    assert.ok(ctrlCollabStr.includes('cd:scope:g:m_ctrl'));
+    assert.ok(ctrlCollabStr.includes('退回事务所'));
+    assert.ok(ctrlCollabStr.includes('cd:scope:s:m_ctrl'));
+    assert.ok(ctrlCollabStr.includes('转单聊'));
+    assert.ok(ctrlCollabStr.includes('cd:ctrl:msel:m_ctrl'));
+    assert.ok(ctrlCollabStr.includes('cd:dismiss:m_ctrl'));
+
+    const ctrlCollabFromSolo = buildMemberControlPanel(
+      { ...member, scope: 'collab', returnScope: 'solo' },
+      { collabEnabled: true },
+    );
+    const ctrlCollabFromSoloStr = JSON.stringify(ctrlCollabFromSolo.components.map((c) => c.toJSON()));
+    assert.ok(ctrlCollabFromSoloStr.includes('cd:scope:s:m_ctrl'));
+    assert.ok(ctrlCollabFromSoloStr.includes('退回单聊'));
+    assert.ok(ctrlCollabFromSoloStr.includes('cd:scope:g:m_ctrl'));
+    assert.ok(ctrlCollabFromSoloStr.includes('退回事务所'));
 
     const keysPanel = buildKeysPanel(
       {

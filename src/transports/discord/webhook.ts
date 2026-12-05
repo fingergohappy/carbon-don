@@ -18,7 +18,6 @@ import { logger } from '../../infra/logger.ts';
 import type { Member, OutboundMessage, OutboundReplyRef, OutboundStyle } from '../types.ts';
 import type { ProviderIconMap } from './avatars.ts';
 import {
-  buildCollabQuickRow,
   buildLiveControlsRow,
   buildLiveQueueOnlyRow,
   buildLiveQueueQuickRow,
@@ -316,8 +315,9 @@ function resolveLiveScopeAction(
   member: Member,
   _collabEnabled: boolean,
 ): 'control' | 'group' | 'return_solo' | undefined {
-  if (member.scope === 'group' || member.scope === 'solo') return 'control';
-  if (member.scope === 'collab') return member.returnScope === 'solo' ? 'return_solo' : 'group';
+  if (member.scope === 'group' || member.scope === 'solo' || member.scope === 'collab') {
+    return 'control';
+  }
   return undefined;
 }
 
@@ -358,11 +358,8 @@ export function resolveOutboundComponents(
   }
   if (msg.quickActions === 'clear') return undefined;
   if ((msg.style ?? 'reply') !== 'system' && msg.style !== 'user_echo') {
-    if (member.scope === 'group' || member.scope === 'solo') {
+    if (member.scope === 'group' || member.scope === 'solo' || member.scope === 'collab') {
       return [buildMemberReplyRow(member.id)];
-    }
-    if (member.scope === 'collab') {
-      return [buildCollabQuickRow(member.id, member.returnScope)];
     }
   }
   return undefined;
