@@ -1907,7 +1907,7 @@ export class CarbonDonHub {
           error: '尚未绑定共享协作频道：请在目标协作频道里直接敲 `/collab bind` 一键绑定（免改 .env、免重启）。',
         };
       }
-      const notifyMode: NotifyMode = input.notifyMode ?? 'verbose';
+      const notifyMode: NotifyMode = input.notifyMode ?? 'reply';
       const resolvedSessionId = input.sessionId ?? indexed?.sessionId ?? detected.sessionId;
       const resolvedTranscriptPath =
         input.transcriptPath ?? indexed?.transcriptPath ?? detected.transcriptPath;
@@ -2039,7 +2039,7 @@ export class CarbonDonHub {
         error: '尚未绑定共享协作频道：请在目标协作频道里直接敲 `/collab bind` 一键绑定（免改 .env、免重启）。',
       };
     }
-    const notifyMode: NotifyMode = input.notifyMode ?? 'verbose';
+    const notifyMode: NotifyMode = input.notifyMode ?? 'reply';
 
     // 若尚未通过 hook 拿到原生会话，尝试通过进程 PID 精确反查（严格模式，不靠 cwd 瞎猜）
     const nativeResolved =

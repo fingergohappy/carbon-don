@@ -850,6 +850,7 @@ describe('Solo UX: recent 1-2 history replay on join & /end / 结束', () => {
         transcriptPath: transcript,
       });
       assert.equal(grp.ok, true);
+      if (grp.ok) assert.equal(grp.member.notifyMode, 'reply');
       assert.equal(transport.posted.length, 0);
 
       // 单聊入场自动展示最近 2 条历史（1 问 + 1 答）
@@ -861,6 +862,7 @@ describe('Solo UX: recent 1-2 history replay on join & /end / 结束', () => {
         transcriptPath: transcript,
       });
       assert.equal(solo.ok, true);
+      if (solo.ok) assert.equal(solo.member.notifyMode, 'reply');
       assert.equal(transport.posted.length, 2);
       assert.equal(transport.posted[0]?.msg.style, 'user_echo');
       assert.equal(transport.posted[0]?.msg.title, '📜 最近历史 · 👤 我');
@@ -1072,7 +1074,7 @@ describe('Solo UX: recent 1-2 history replay on join & /end / 结束', () => {
       assert.equal(modeCmd.options?.[0]?.required, true);
       assert.deepEqual(
         modeCmd.options?.[0]?.choices?.map((c) => c.value),
-        ['verbose', 'reply', 'quiet'],
+        ['reply', 'verbose', 'quiet'],
       );
 
       // 1. 单聊频道内直接 /mode level:reply（不填 target）→ 立即切换当前单聊小弟

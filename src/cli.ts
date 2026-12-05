@@ -121,8 +121,8 @@ function usage(): void {
 用法:
   silico daemon                        前台启动主 Hub（连接 Discord、本机与集群节点）
   silico node                          前台启动远端轻量节点（无需 Discord Token，连往主 Hub）
-  silico join [--name <代号>] [--solo|--group|--collab] [--task <备注>] [--mode verbose|reply|quiet] [--pane %N]  接入或原地切换群聊/单聊/协作群
-  模式说明: verbose=实时过程+答复(默认) | reply=精简处理中卡片+仅推最终答复 | quiet=静音(仅报错/主动say；从Discord提问会自动切为reply)
+  silico join [--name <代号>] [--solo|--group|--collab] [--task <备注>] [--mode reply|verbose|quiet] [--pane %N]  接入或原地切换群聊/单聊/协作群
+  模式说明: reply=精简处理中卡片+仅推最终答复(默认) | verbose=实时过程+答复 | quiet=静音(仅报错/主动say；从Discord提问会自动切为reply)
   silico rename <新名字> [--target <代号|%N>]
   silico leave [--target <代号|%N>] [--note <退场备注>]
   silico send <文件路径...> [--text <说明>] [--target <代号|%N>]   向 Discord 发送本地图片或文件

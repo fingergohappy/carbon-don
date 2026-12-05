@@ -1856,7 +1856,7 @@ export function buildModePanel(
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(
       `${headerTitle}\n` +
-        '-# 🔍 过程(verbose，默认)：实时单卡刷新思考与工具｜💬 答复(reply)：精简处理中卡片+仅推最终答复｜🔇 静音(quiet)：仅报错，从 Discord 提问自动切为答复\n' +
+        '-# 💬 答复(reply，默认)：精简处理中卡片+仅推最终答复｜🔍 过程(verbose)：实时单卡刷新思考与工具｜🔇 静音(quiet)：仅报错，从 Discord 提问自动切为答复\n' +
         '-# 💡 切到答复模式后，如某轮想临时监工，点你消息下的 👀 即可追看，取消 👀 停看',
     ),
   );
@@ -2370,16 +2370,16 @@ export function buildMemberControlPanel(
         .setPlaceholder(`🎛️ 回复模式切换（当前：${MODE_LABELS[member.notifyMode]}）`.slice(0, 150))
         .addOptions(
           {
+            label: '💬 答复 (reply)',
+            description: '精简处理中卡片 + 仅推最终答复，可点 👀 看过程（默认）',
+            value: 'reply',
+            default: member.notifyMode === 'reply',
+          },
+          {
             label: '🔍 过程 (verbose)',
             description: '实时单卡刷新思考与工具调用 + 最终答复',
             value: 'verbose',
             default: member.notifyMode === 'verbose',
-          },
-          {
-            label: '💬 答复 (reply)',
-            description: '精简处理中卡片 + 仅推最终答复，可点 👀 看过程',
-            value: 'reply',
-            default: member.notifyMode === 'reply',
           },
           {
             label: '🔇 静音 (quiet)',
@@ -3644,8 +3644,8 @@ export function buildSlashCommands() {
           .setDescription('选择推送级别（单聊内不填 target 直接切当前小弟）')
           .setRequired(true)
           .addChoices(
+            { name: 'reply（仅推答复·默认：精简处理中卡片 + 最终答复，可点 👀 看过程）', value: 'reply' },
             { name: 'verbose（实时过程：单卡滚动刷新思考与工具）', value: 'verbose' },
-            { name: 'reply（仅推答复：精简处理中卡片 + 最终答复，可点 👀 看过程）', value: 'reply' },
             { name: 'quiet（静音：仅报错或主动 say，在 Discord 提问自动切为 reply）', value: 'quiet' },
           ),
       )
