@@ -904,10 +904,14 @@ export class CarbonDonNode {
             paneId?: string;
             text?: string;
             files?: string[];
+            mentions?: string[];
           };
           const filePaths = Array.isArray(body.files)
             ? body.files.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
             : [];
+          const mentions = Array.isArray(body.mentions)
+            ? body.mentions.filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+            : undefined;
           let serializedFiles: SerializedFilePayload[] | undefined;
           if (filePaths.length) {
             const validated = validateOutboundFiles(filePaths);
@@ -935,6 +939,7 @@ export class CarbonDonNode {
             paneId: body.paneId,
             text: body.text,
             files: serializedFiles,
+            mentions,
           });
           sendJson(res, out.status, out.body);
           return;

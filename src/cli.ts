@@ -125,8 +125,8 @@ function usage(): void {
   模式说明: reply=精简处理中卡片+仅推最终答复(默认) | verbose=实时过程+答复 | quiet=静音(仅报错/主动say；从Discord提问会自动切为reply)
   silico rename <新名字> [--target <代号|%N>]
   silico leave [--target <代号|%N>] [--note <退场备注>]
-  silico send <文件路径...> [--text <说明>] [--target <代号|%N>]   向 Discord 发送本地图片或文件
-  silico say [正文] [--file <路径>]... [--target <代号|%N>]        发文字或附带图片/文件
+  silico send <文件路径...> [--text <说明>] [--mention <对方>]... [--target <代号|%N>]   向 Discord 发送本地图片或文件
+  silico say [正文] [--mention <对方>]... [--file <路径>]... [--target <代号|%N>]        发文字或附带图片/文件（显式 --mention 才真实 @ 外部 Bot/Agent）
   silico dm --to <用户名|ID> "<正文>" [--draft]                    主动给同服朋友发私信（默认经草稿卡审批，自动白名单直发）
   silico dm --list                                                 查看 DM 接待状态与已登记访客名单
   silico crew                          查看当前在场的事务所成员花名册
@@ -361,8 +361,12 @@ async function main(): Promise<void> {
       .filter(Boolean)
       .map((f) => resolve(f));
     const text = strFlag(flags, 'text');
+    const mentions = (multiFlags.mention ?? [])
+      .flatMap((m) => m.split(','))
+      .map((m) => m.trim().replace(/^@+/, ''))
+      .filter(Boolean);
     if (!rawFiles.length) {
-      console.error('❌ 请提供至少一个图片或文件路径：silico send /path/to/a.png [--text "说明"]');
+      console.error('❌ 请提供至少一个图片或文件路径：silico send /path/to/a.png [--text "说明"] [--mention <对方>]');
       process.exit(1);
     }
     const target = strFlag(flags, 'target') ?? (await resolveCurrentPaneId(strFlag(flags, 'pane')));
@@ -371,21 +375,34 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     const { status, data } = await callHub<
-      { ok: true; fileCount: number } | { ok: false; error: string }
-    >('POST', '/v1/members/say', { target, text, files: rawFiles });
+      | { ok: true; fileCount: number; mentioned?: string[]; unresolvedMentions?: string[] }
+      | { ok: false; error: string }
+    >('POST', '/v1/members/say', {
+      target,
+      text,
+      files: rawFiles,
+      ...(mentions.length ? { mentions } : {}),
+    });
     if (status >= 400 || !data.ok) {
       console.error(`❌ 发送失败：${'error' in data ? data.error : `HTTP ${status}`}`);
       process.exit(1);
     }
-    console.log(`✅ 已发送 ${data.fileCount} 个文件到 Discord。`);
+    const notes: string[] = [];
+    if (data.mentioned?.length) notes.push(`已 @：${data.mentioned.join('、')}`);
+    if (data.unresolvedMentions?.length) notes.push(`⚠️ 未匹配到 @目标：${data.unresolvedMentions.join('、')}`);
+    console.log(`✅ 已发送 ${data.fileCount} 个文件到 Discord${notes.length ? `（${notes.join('；')}）` : ''}。`);
     return;
   }
 
   if (cmd === 'say') {
     const text = positionals.join(' ').trim();
     const files = (multiFlags.file ?? []).map((f) => resolve(f.trim())).filter(Boolean);
+    const mentions = (multiFlags.mention ?? [])
+      .flatMap((m) => m.split(','))
+      .map((m) => m.trim().replace(/^@+/, ''))
+      .filter(Boolean);
     if (!text && !files.length) {
-      console.error('❌ 请提供正文或 --file：silico say "<正文>" [--file /path/to/a.png]');
+      console.error('❌ 请提供正文或 --file：silico say "<正文>" [--mention <对方>] [--file /path/to/a.png]');
       process.exit(1);
     }
     const target = strFlag(flags, 'target') ?? (await resolveCurrentPaneId(strFlag(flags, 'pane')));
@@ -394,15 +411,23 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     const { status, data } = await callHub<
-      { ok: true; fileCount?: number } | { ok: false; error: string }
-    >('POST', '/v1/members/say', { target, text: text || undefined, files });
+      | { ok: true; fileCount?: number; mentioned?: string[]; unresolvedMentions?: string[] }
+      | { ok: false; error: string }
+    >('POST', '/v1/members/say', {
+      target,
+      text: text || undefined,
+      files,
+      ...(mentions.length ? { mentions } : {}),
+    });
     if (status >= 400 || !data.ok) {
       console.error(`❌ 发送失败：${'error' in data ? data.error : `HTTP ${status}`}`);
       process.exit(1);
     }
-    console.log(
-      files.length ? `✅ 已发送消息及 ${files.length} 个附件到 Discord。` : '✅ 已发送到 Discord。',
-    );
+    const notes: string[] = [];
+    if (data.mentioned?.length) notes.push(`已 @：${data.mentioned.join('、')}`);
+    if (data.unresolvedMentions?.length) notes.push(`⚠️ 未匹配到 @目标：${data.unresolvedMentions.join('、')}`);
+    const base = files.length ? `✅ 已发送消息及 ${files.length} 个附件到 Discord` : '✅ 已发送到 Discord';
+    console.log(`${base}${notes.length ? `（${notes.join('；')}）` : ''}。`);
     return;
   }
 

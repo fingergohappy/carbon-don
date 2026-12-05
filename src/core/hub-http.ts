@@ -145,11 +145,15 @@ export function startHubHttpServer(opts: {
           paneId?: string;
           text?: string;
           files?: string[];
+          mentions?: string[];
         };
         const lookup = body.target || body.paneId;
         const files = Array.isArray(body.files)
           ? body.files.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
           : [];
+        const mentions = Array.isArray(body.mentions)
+          ? body.mentions.filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+          : undefined;
         if (!lookup || (!body.text?.trim() && !files.length)) {
           sendJson(res, 400, { ok: false, error: 'missing target/paneId or text/files' });
           return;
@@ -157,6 +161,7 @@ export function startHubHttpServer(opts: {
         const out = await opts.hub.postManualMessage(lookup, {
           text: body.text,
           filePaths: files,
+          mentions,
         });
         sendJson(res, out.ok ? 200 : 400, out);
         return;

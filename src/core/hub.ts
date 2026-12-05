@@ -1187,6 +1187,7 @@ export class CarbonDonHub {
         const out = await this.postManualMessage(member.id, {
           text: body.text,
           inlineFiles,
+          mentions: body.mentions,
         });
         return { status: out.ok ? 200 : 400, body: out };
       }
@@ -3401,14 +3402,29 @@ export class CarbonDonHub {
 
   async postManualMessage(
     paneOrTarget: string,
-    payload: { text?: string; filePaths?: string[]; inlineFiles?: OutboundFile[] },
-  ): Promise<{ ok: true; messageIds: string[]; fileCount: number } | { ok: false; error: string }> {
+    payload: {
+      text?: string;
+      filePaths?: string[];
+      inlineFiles?: OutboundFile[];
+      mentions?: string[];
+    },
+  ): Promise<
+    | {
+        ok: true;
+        messageIds: string[];
+        fileCount: number;
+        mentioned?: string[];
+        unresolvedMentions?: string[];
+      }
+    | { ok: false; error: string }
+  > {
     const member = this.registry.findByTarget(paneOrTarget);
     if (!member) return { ok: false, error: `找不到已入群的小弟 ${paneOrTarget}` };
 
     const text = payload.text?.trim() ?? '';
     const filePaths = payload.filePaths ?? [];
     const inlineFiles = payload.inlineFiles ?? [];
+    const mentions = payload.mentions?.filter((m) => m.trim().length > 0) ?? [];
     if (!text && !filePaths.length && !inlineFiles.length) {
       return { ok: false, error: '至少需要提供正文或文件路径' };
     }
@@ -3425,9 +3441,14 @@ export class CarbonDonHub {
       };
     }
 
-    const prepared = text ? await this.#prepareOutboundMentions(member, text) : null;
+    const prepared =
+      text || mentions.length
+        ? await this.#prepareOutboundMentions(member, text, undefined, {
+            explicitMentions: mentions,
+          })
+        : null;
     const ids = await this.#transport.postAs(member, {
-      text: prepared ? prepared.textForDiscord : text || undefined,
+      text: prepared ? prepared.textForDiscord || undefined : text || undefined,
       mentionContent: prepared?.mentionContent,
       allowedMentionIds: prepared?.allowedMentionIds,
       files: allFiles.length ? allFiles : undefined,
@@ -3437,7 +3458,15 @@ export class CarbonDonHub {
     if (prepared && prepared.localTargets.length && ids[0]) {
       await this.#dispatchLocalAgentMentions(member, prepared.localTargets, text, ids[0]);
     }
-    return { ok: true, messageIds: ids, fileCount: allFiles.length };
+    return {
+      ok: true,
+      messageIds: ids,
+      fileCount: allFiles.length,
+      ...(prepared?.resolvedMentions?.length ? { mentioned: prepared.resolvedMentions } : {}),
+      ...(prepared?.unresolvedMentions?.length
+        ? { unresolvedMentions: prepared.unresolvedMentions }
+        : {}),
+    };
   }
 
   /** Hook Ingress 入口：任何 pane 都会更新全局索引，但仅已入群 pane 才会推送/唤醒镜像。 */
@@ -5344,9 +5373,16 @@ export class CarbonDonHub {
       label = `外部 Agent ${cleanPersona || cleanDisplay || 'Webhook'}`;
     }
 
+    if (peer.kind === 'user') {
+      return readOnly
+        ? `[From Discord 议事厅 · ${label} · 非主人（仅只读核对，请只查阅代码回答，不要修改文件或执行写命令）]`
+        : `[From Discord 议事厅 · ${label} · 非主人]`;
+    }
+
+    const mentionTarget = cleanPersona || cleanDisplay || '对方';
     return readOnly
-      ? `[From Discord 议事厅 · ${label} · 非主人（仅只读核对，请只查阅代码回答，不要修改文件或执行写命令）]`
-      : `[From Discord 议事厅 · ${label} · 非主人]`;
+      ? `[From Discord 议事厅 · ${label} · 非主人（仅只读核对，请只查阅代码回答，不要修改文件或执行写命令） · 默认回复不会@对方以防循环]`
+      : `[From Discord 议事厅 · ${label} · 非主人 · 默认回复不会@对方以防循环，仅确需对方继续处理时用 silico say --mention "${mentionTarget}" "..."]`;
   }
 
   async #deliverExternalCollabMessage(args: {
@@ -5486,20 +5522,53 @@ export class CarbonDonHub {
     member: Member,
     rawText: string,
     replyTo?: OutboundReplyRef,
+    opts?: { explicitMentions?: string[] },
   ): Promise<{
     textForDiscord: string;
     mentionContent?: string;
     allowedMentionIds?: { roles?: string[]; users?: string[] };
     localTargets: Member[];
+    resolvedMentions?: string[];
+    unresolvedMentions?: string[];
   }> {
-    if (member.scope !== 'group' && member.scope !== 'collab') {
-      return { textForDiscord: rawText, localTargets: [] };
+    const explicitDedup: string[] = [];
+    const explicitLowerSet = new Set<string>();
+    for (const raw of opts?.explicitMentions ?? []) {
+      for (const piece of raw.split(',')) {
+        const cleaned = piece.trim().replace(/^@+/, '');
+        if (!cleaned) continue;
+        const lower = cleaned.toLowerCase();
+        if (!explicitLowerSet.has(lower)) {
+          explicitLowerSet.add(lower);
+          explicitDedup.push(cleaned);
+        }
+      }
     }
 
+    if (member.scope !== 'group' && member.scope !== 'collab') {
+      return {
+        textForDiscord: rawText,
+        localTargets: [],
+        ...(explicitDedup.length ? { unresolvedMentions: explicitDedup } : {}),
+      };
+    }
+
+    // 仅外部真人（user）默认自动 @ 回；外部 Bot / Webhook 绝不自动 @ 回，防止两个 Agent 陷入互相 @ 死循环
     const replyPeer =
-      member.scope === 'collab' && replyTo?.source === 'peer' ? replyTo.fromPeer : undefined;
-    const names = extractMentions(rawText);
-    if (!names.length && !replyPeer) {
+      member.scope === 'collab' && replyTo?.source === 'peer' && replyTo.fromPeer?.kind === 'user'
+        ? replyTo.fromPeer
+        : undefined;
+    const inlineNames = extractMentions(rawText);
+    const combinedNames: string[] = [];
+    const seenLower = new Set<string>();
+    for (const n of [...explicitDedup, ...inlineNames]) {
+      const lower = n.toLowerCase();
+      if (!seenLower.has(lower)) {
+        seenLower.add(lower);
+        combinedNames.push(n);
+      }
+    }
+    if (!combinedNames.length && !replyPeer) {
       return { textForDiscord: rawText, localTargets: [] };
     }
 
@@ -5517,8 +5586,13 @@ export class CarbonDonHub {
     const localTargets: Member[] = [];
     const localMap = new Map<string, string>();
     const externalNames: string[] = [];
+    const roleIds: string[] = [];
+    const userIds: string[] = [];
+    const mentionTags: string[] = [];
+    const matchedExplicitLower = new Set<string>();
+    const resolvedMentions: string[] = [];
 
-    for (const name of names) {
+    for (const name of combinedNames) {
       const lower = name.toLowerCase();
       if (lower === member.alias.toLowerCase()) continue; // 严禁自 @
       const hit = sameScopePeers.find((m) => m.alias.toLowerCase() === lower);
@@ -5527,7 +5601,16 @@ export class CarbonDonHub {
           localTargets.push(hit);
         }
         if (hit.roleId) {
-          localMap.set(lower, `<@&${hit.roleId}>`);
+          const tag = `<@&${hit.roleId}>`;
+          localMap.set(lower, tag);
+          if (explicitLowerSet.has(lower)) {
+            if (!mentionTags.includes(tag)) mentionTags.push(tag);
+            if (!roleIds.includes(hit.roleId)) roleIds.push(hit.roleId);
+          }
+        }
+        if (explicitLowerSet.has(lower)) {
+          matchedExplicitLower.add(lower);
+          if (!resolvedMentions.includes(hit.alias)) resolvedMentions.push(hit.alias);
         }
       } else if (member.scope === 'collab') {
         externalNames.push(name);
@@ -5535,9 +5618,6 @@ export class CarbonDonHub {
     }
 
     const externalMap = new Map<string, string>();
-    const roleIds: string[] = [];
-    const userIds: string[] = [];
-    const mentionTags: string[] = [];
     let hasExternalBotUser = false;
 
     if (member.scope === 'collab' && externalNames.length && this.#transport.resolveCollabMentions) {
@@ -5548,7 +5628,13 @@ export class CarbonDonHub {
           member.collabGuildId,
         );
         for (const r of resolved) {
-          externalMap.set(r.query.toLowerCase(), r.mention);
+          const qLower = r.query.toLowerCase();
+          const isExplicit = explicitLowerSet.has(qLower);
+          // 外部 Bot / Agent Role 仅在 CLI 显式传 --mention 时才触发真实 Discord @，避免普通回复引发互相 @ 循环
+          if ((r.kind === 'bot' || r.kind === 'role') && !isExplicit) {
+            continue;
+          }
+          externalMap.set(qLower, r.mention);
           if (!mentionTags.includes(r.mention)) mentionTags.push(r.mention);
           if (r.kind === 'role') {
             if (!roleIds.includes(r.id)) roleIds.push(r.id);
@@ -5556,78 +5642,42 @@ export class CarbonDonHub {
             if (!userIds.includes(r.id)) userIds.push(r.id);
             if (r.kind === 'bot') hasExternalBotUser = true;
           }
+          if (isExplicit) {
+            matchedExplicitLower.add(qLower);
+            const label = r.displayName || r.query;
+            if (!resolvedMentions.includes(label)) resolvedMentions.push(label);
+          }
         }
       } catch (err) {
         log.debug('解析协作群外部 @ 失败（忽略）', { alias: member.alias, err: String(err) });
       }
     }
 
-    // 议事厅答复外部人类或外部 Bot/Agent 时，自动 @ 回原发言者（若正文未显式 @ 过）
-    if (replyPeer) {
-      const prependUser = (id: string, isBot: boolean): void => {
-        if (!id) return;
-        const tag = `<@${id}>`;
-        if (!userIds.includes(id)) userIds.unshift(id);
-        if (!mentionTags.includes(tag)) mentionTags.unshift(tag);
-        if (isBot) hasExternalBotUser = true;
-      };
-      const prependRole = (id: string, mention: string): void => {
-        if (!roleIds.includes(id)) roleIds.unshift(id);
-        if (!mentionTags.includes(mention)) mentionTags.unshift(mention);
-      };
-      const tryResolvePersonaRole = async (rawName: string): Promise<boolean> => {
-        if (!this.#transport.resolveCollabMentions) return false;
-        const stripped = stripLeadingPersonaEmoji(rawName);
-        const trimmed = rawName.trim();
-        const queries = [stripped, trimmed].filter((q, idx, arr) => Boolean(q) && arr.indexOf(q) === idx);
-        if (!queries.length) return false;
-        try {
-          const resolved = await this.#transport.resolveCollabMentions(
-            queries,
-            this.registry.activeRoleIds(),
-            member.collabGuildId,
-          );
-          const roleHit = resolved.find((r) => r.kind === 'role');
-          if (roleHit) {
-            prependRole(roleHit.id, roleHit.mention);
-            return true;
-          }
-        } catch (err) {
-          log.debug('自动 @ 回外部马甲 Role 解析失败（忽略）', { alias: member.alias, err: String(err) });
-        }
-        return false;
-      };
+    const unresolvedMentions = explicitDedup.filter((n) => !matchedExplicitLower.has(n.toLowerCase()));
 
-      if (replyPeer.kind === 'user') {
-        prependUser(replyPeer.discordId, false);
-      } else if (replyPeer.kind === 'bot') {
-        const matchedRole = replyPeer.personaName
-          ? await tryResolvePersonaRole(replyPeer.personaName)
-          : false;
-        if (!matchedRole) {
-          prependUser(replyPeer.discordId, true);
-        }
-      } else if (replyPeer.kind === 'webhook') {
-        const name = replyPeer.personaName || replyPeer.displayName;
-        if (name) {
-          await tryResolvePersonaRole(name);
-        }
-      }
+    // 议事厅答复外部真人时，自动 @ 回原发言者（若正文未显式 @ 过）
+    if (replyPeer && replyPeer.discordId) {
+      const tag = `<@${replyPeer.discordId}>`;
+      if (!userIds.includes(replyPeer.discordId)) userIds.unshift(replyPeer.discordId);
+      if (!mentionTags.includes(tag)) mentionTags.unshift(tag);
     }
 
-    const textForDiscord = names.length
-      ? replaceMentionsForDiscord(rawText, (name) => {
-          const lower = name.toLowerCase();
-          return localMap.get(lower) ?? externalMap.get(lower);
-        })
-      : rawText;
+    const textForDiscord =
+      inlineNames.length && (localMap.size || externalMap.size)
+        ? replaceMentionsForDiscord(rawText, (name) => {
+            const lower = name.toLowerCase();
+            return localMap.get(lower) ?? externalMap.get(lower);
+          })
+        : rawText;
 
     let mentionContent: string | undefined;
     let allowedMentionIds: { roles?: string[]; users?: string[] } | undefined;
     if (mentionTags.length) {
       if (hasExternalBotUser) {
         const summary = rawText.replace(/\s+/g, ' ').trim().slice(0, 1800);
-        mentionContent = `${mentionTags.join(' ')} ${summary}`.slice(0, 1950);
+        mentionContent = summary
+          ? `${mentionTags.join(' ')} ${summary}`.slice(0, 1950)
+          : mentionTags.join(' ');
       } else {
         mentionContent = mentionTags.join(' ');
       }
@@ -5637,7 +5687,14 @@ export class CarbonDonHub {
       };
     }
 
-    return { textForDiscord, mentionContent, allowedMentionIds, localTargets };
+    return {
+      textForDiscord,
+      mentionContent,
+      allowedMentionIds,
+      localTargets,
+      ...(resolvedMentions.length ? { resolvedMentions } : {}),
+      ...(unresolvedMentions.length ? { unresolvedMentions } : {}),
+    };
   }
 
   async #dispatchLocalAgentMentions(

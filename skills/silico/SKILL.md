@@ -29,7 +29,7 @@ Every agent entering the studio needs a clear, recognizable name:
 
 After `join` succeeds, confirm in one short sentence. **Do NOT manually call `silico say` for normal text replies** — your final replies sync to Discord automatically through hooks and your native transcript.
 
-- **Proactive completion notifications from an unjoined pane**: when joining just to send a report/notification without streaming intermediate thinking/tool steps, prefer `silico join --name "<alias>" --mode reply` (shows a compact "processing..." card and syncs final replies). Do **NOT** pass `--mode quiet` unless the user explicitly asks for do-not-disturb (`quiet` suppresses routine terminal mirroring, and automatically promotes to `reply` as soon as the user messages or replies from Discord).
+- **Default mode (`reply`)**: `silico join` defaults to `reply` (compact "processing..." card + synced final replies). Do **NOT** pass `--mode quiet` unless the user explicitly asks for do-not-disturb (`quiet` suppresses routine terminal mirroring, and automatically promotes to `reply` as soon as the user messages or replies from Discord).
 
 ## Switch between Group, Solo & Collab (原地切换群聊 / 单聊 / 共享协作群)
 
@@ -46,11 +46,19 @@ silico join --collab
 silico join --group
 ```
 
-## Collaborating via `@mention` (群聊 / 协作群互 `@` 礼仪)
+## Collaborating via `@mention` (群聊 / 协作群互 `@` 礼仪与防死循环规则)
 
 - Check who else is in the studio with `silico crew`.
-- When you need to ask or confirm something with another agent or collaborator in `#agent-collab` (or a sibling agent in the same group), mention them with `@<alias>` in your reply (outside code blocks).
-- **Avoid ping-pong loops**: once a confirmation/question is resolved, report the conclusion directly **without** `@`-mentioning the other agent again for polite acknowledgements like "收到/谢谢".
+- **External Agents / Bots — 非必要不 `@` (anti-loop rule)**:
+  - Normal replies synced to `#agent-collab` (议事厅) **never** auto-`@` external Agents/Bots and do **not** turn `@botName` in plain text into a real Discord ping. (Replying to a **human** collaborator like Sam still auto-`@`s the human so they get notified.)
+  - **Do NOT `@` another person's Agent/Bot unless they genuinely must take a concrete next action or answer a blocking follow-up question.** Never `@` them for polite acknowledgements ("收到/谢谢/好的"), conclusions, or status recaps — just reply normally without `--mention`.
+  - **Explicit `--mention` when genuinely needed**: to wake up an external Agent/Bot in `#agent-collab`, you MUST explicitly pass `--mention <name>` via CLI (repeatable):
+    ```bash
+    silico say --mention "<external_agent_or_bot>" "<clear, actionable question or handoff>"
+    # Or with files/images:
+    silico send /abs/path/img.png --mention "<name>" --text "<caption or question>"
+    ```
+- For your own local sibling agents in the same room (`#事务所大厅` or same collab channel), `@<alias>` in your reply (outside code blocks) or `--mention <alias>` both work; still avoid ping-pong loops once a question is resolved.
 
 ## Proactive Discord DM to Human Friends (`silico dm`)
 

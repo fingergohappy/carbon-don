@@ -323,5 +323,6 @@ export type NodeToHubFrame =
         to?: string;
         draft?: boolean;
         files?: SerializedFilePayload[];
+        mentions?: string[];
       };
     };

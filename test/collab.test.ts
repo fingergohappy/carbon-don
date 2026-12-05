@@ -595,21 +595,45 @@ describe('CarbonDonHub Collab End-to-End', () => {
       assert.equal(transport.confirmCards.length, 4);
       assert.equal(transport.confirmCards[3]!.payload.reason, 'peer_confirm');
 
-      // 8. 出站 @ 外部 Role（外部 silico）与外部第三方 Bot（isBot）
+      // 8. 出站 @ 外部 Role（外部 silico）与外部第三方 Bot（isBot）：
+      // 未显式传 mentions 时绝不触发外部 Bot/Role 真实 @（防止死循环）；显式传 mentions 时才解析并触发 @
       transport.externalMentions = [
         { query: '后端', kind: 'role', id: 'r_friend_be', mention: '<@&r_friend_be>', displayName: '后端' },
         { query: 'OpenClaw', kind: 'bot', id: 'u_openclaw', mention: '<@u_openclaw>', displayName: 'OpenClaw' },
       ];
       await hub.postManualMessage(fe.id, { text: '@后端 帮我确认字段是不是 accessToken' });
+      const nonExplicitPost = transport.posted[transport.posted.length - 1]!;
+      assert.equal(nonExplicitPost.msg.mentionContent, undefined);
+      assert.equal(nonExplicitPost.msg.allowedMentionIds, undefined);
+      assert.equal(nonExplicitPost.msg.text, '@后端 帮我确认字段是不是 accessToken');
+
+      const roleOut = await hub.postManualMessage(fe.id, {
+        text: '@后端 帮我确认字段是不是 accessToken',
+        mentions: ['后端'],
+      });
+      assert.equal(roleOut.ok, true);
+      if (roleOut.ok) assert.deepEqual(roleOut.mentioned, ['后端']);
       const rolePost = transport.posted[transport.posted.length - 1]!;
       assert.equal(rolePost.msg.mentionContent, '<@&r_friend_be>');
       assert.deepEqual(rolePost.msg.allowedMentionIds, { roles: ['r_friend_be'] });
       assert.match(rolePost.msg.text ?? '', /<@&r_friend_be>/);
 
-      await hub.postManualMessage(fe.id, { text: '@OpenClaw 请帮查一下文档' });
+      const botOut = await hub.postManualMessage(fe.id, {
+        text: '请帮查一下文档',
+        mentions: ['OpenClaw'],
+      });
+      assert.equal(botOut.ok, true);
+      if (botOut.ok) assert.deepEqual(botOut.mentioned, ['OpenClaw']);
       const botPost = transport.posted[transport.posted.length - 1]!;
       assert.match(botPost.msg.mentionContent ?? '', /^<@u_openclaw> .*请帮查一下文档$/);
       assert.deepEqual(botPost.msg.allowedMentionIds, { users: ['u_openclaw'] });
+
+      const missingOut = await hub.postManualMessage(fe.id, {
+        text: '试一下不存在的目标',
+        mentions: ['ghost-bot'],
+      });
+      assert.equal(missingOut.ok, true);
+      if (missingOut.ok) assert.deepEqual(missingOut.unresolvedMentions, ['ghost-bot']);
 
       // 9. 同房间本地小弟互 @（本地总线直通 + 严禁自 @）
       const qa = makeMember({
@@ -1109,7 +1133,7 @@ describe('Discord Collab UI Builders & Quote Banner', () => {
       assert.equal(samDedupReply.msg.mentionContent, '<@u_sam>');
       assert.deepEqual(samDedupReply.msg.allowedMentionIds, { users: ['u_sam'] });
 
-      // 3. 普通外部 Bot（无马甲）→ 带外部 Agent 前缀，回复自动 @ 回 <@bot_ibnk> 且顶层带正文摘要
+      // 3. 普通外部 Bot（无马甲）→ 带外部 Agent 前缀 + --mention 提示；普通回复（哪怕正文写 @ibnk-bot）绝不自动 @ 回以防死循环
       const ibnkBotPeer: CollabPeerIdentity = {
         id: 'bot:bot_ibnk',
         kind: 'bot',
@@ -1129,13 +1153,17 @@ describe('Discord Collab UI Builders & Quote Banner', () => {
       });
       assert.match(
         injected.at(-1)!.text,
-        /^\[From Discord 议事厅 · 外部 Agent ibnk-bot · 非主人\] 请核对 API 版本号$/,
+        /^\[From Discord 议事厅 · 外部 Agent ibnk-bot · 非主人 · .*silico say --mention "ibnk-bot".*\] 请核对 API 版本号$/,
       );
       const botReply = await emitReply('当前 API 版本是 v2。');
-      assert.match(botReply.msg.mentionContent ?? '', /^<@bot_ibnk> 当前 API 版本是 v2。$/);
-      assert.deepEqual(botReply.msg.allowedMentionIds, { users: ['bot_ibnk'] });
+      assert.equal(botReply.msg.mentionContent, undefined);
+      assert.equal(botReply.msg.allowedMentionIds, undefined);
 
-      // 4. 外部 SiliCo Webhook 马甲小弟（🟠 sam-后端 via SamBot）→ 带马甲+Bot 归属前缀，回复自动 @ 回其 Role <@&r_sam_be>（不重复 ping Bot）
+      const botCasualMentionReply = await emitReply('@ibnk-bot 收到，谢谢！');
+      assert.equal(botCasualMentionReply.msg.mentionContent, undefined);
+      assert.equal(botCasualMentionReply.msg.allowedMentionIds, undefined);
+
+      // 4. 外部 SiliCo Webhook 马甲小弟（🟠 sam-后端 via SamBot）→ 带马甲+Bot 归属前缀；普通回复不自动 @，显式 --mention 才真实 @
       const webhookBotPeer: CollabPeerIdentity = {
         id: 'bot:bot_sam',
         kind: 'bot',
@@ -1156,11 +1184,20 @@ describe('Discord Collab UI Builders & Quote Banner', () => {
       });
       assert.match(
         injected.at(-1)!.text,
-        /^\[From Discord 议事厅 · 外部 Agent sam-后端 \(via SamBot\) · 非主人\] 帮我看下枚举值$/,
+        /^\[From Discord 议事厅 · 外部 Agent sam-后端 \(via SamBot\) · 非主人 · .*silico say --mention "sam-后端".*\] 帮我看下枚举值$/,
       );
       const roleReply = await emitReply('枚举值只有 active 和 disabled。');
-      assert.equal(roleReply.msg.mentionContent, '<@&r_sam_be>');
-      assert.deepEqual(roleReply.msg.allowedMentionIds, { roles: ['r_sam_be'] });
+      assert.equal(roleReply.msg.mentionContent, undefined);
+      assert.equal(roleReply.msg.allowedMentionIds, undefined);
+
+      const explicitRoleOut = await hub.postManualMessage(agent.id, {
+        text: '请顺便核对下新增字段',
+        mentions: ['sam-后端'],
+      });
+      assert.equal(explicitRoleOut.ok, true);
+      const explicitRolePost = transport.posted.at(-1)!;
+      assert.equal(explicitRolePost.msg.mentionContent, '<@&r_sam_be>');
+      assert.deepEqual(explicitRolePost.msg.allowedMentionIds, { roles: ['r_sam_be'] });
 
       // 5. 下一轮由老大自己在议事厅提问 → 不再自动 @ 上一轮外部对象
       await hub.handleInboundMessage({
